@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="mk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Call Signal: пораки преку ѕвонење и пауза</title>
+<style>
+  :root {
+    --bg: #f6f5f1; --card: #ffffff; --ink: #1c1c1e; --muted: #6b6b70;
+    --line: #e4e2dc; --accent: #0a7a5c; --accent-soft: #dff1ea; --warn: #b4531a;
+    --dot: #0a7a5c; --dash: #1f4fa8;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#141416; --card:#1e1e21; --ink:#f2f2f4; --muted:#9a9aa2; --line:#2e2e33;
+            --accent:#3fcf9f; --accent-soft:#16342b; --warn:#f0965c; --dot:#3fcf9f; --dash:#7ea6ff; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink);
+         font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 18px 64px; }
+  h1 { font-size: 1.9rem; line-height:1.2; margin: 0 0 6px; letter-spacing:-0.01em; }
+  .lead { color: var(--muted); margin: 0 0 24px; }
+  .card { background: var(--card); border:1px solid var(--line); border-radius: 16px; padding: 20px; margin-bottom: 16px; }
+  h2 { font-size: 1.05rem; margin: 0 0 12px; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  button, select, input { font: inherit; color: inherit; }
+  .btn { border:1px solid var(--line); background:var(--card); border-radius:10px; padding:8px 14px; cursor:pointer; }
+  .btn:hover { border-color: var(--muted); }
+  #ring { width:100%; height:150px; border:none; border-radius:18px; cursor:pointer;
+          background: var(--accent); color:#fff; font-size:1.25rem; font-weight:600;
+          user-select:none; -webkit-user-select:none; touch-action:none; transition: transform .08s; }
+  #ring.active { transform: scale(.98); filter: brightness(1.15); }
+  #ring.active::after { content:" 📳"; }
+  .status { display:flex; justify-content:space-between; color:var(--muted); font-size:.9rem; margin-top:10px; min-height:1.5em; }
+  #timeline { display:flex; align-items:center; gap:3px; min-height:42px; flex-wrap:wrap; padding:6px 0; }
+  .seg-ring { height: 22px; border-radius: 6px; }
+  .seg-ring.dot { background: var(--dot); } .seg-ring.dash { background: var(--dash); }
+  .seg-ring.noise { background: var(--line); }
+  .seg-pause { height: 4px; background: var(--line); border-radius:2px; }
+  .seg-pause.group { background: var(--warn); }
+  .pattern { font: 600 1.6rem/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .12em; min-height: 2.1rem; }
+  .decoded { font-size: 1.5rem; font-weight: 700; color: var(--accent); min-height: 2.2rem; }
+  .muted { color: var(--muted); font-size:.92rem; }
+  table { width:100%; border-collapse: collapse; font-size:.95rem; }
+  td, th { text-align:left; padding:7px 6px; border-bottom:1px solid var(--line); }
+  th { color: var(--muted); font-weight:500; }
+  td code { font: 600 1rem ui-monospace, Menlo, monospace; }
+  input[type=text] { width:100%; border:1px solid var(--line); background:transparent; border-radius:8px; padding:6px 8px; }
+  #history li { margin-bottom: 4px; }
+  .legend { display:flex; gap:14px; flex-wrap:wrap; font-size:.85rem; color:var(--muted); margin-top:6px; }
+  .sw { display:inline-block; width:14px; height:10px; border-radius:3px; vertical-align:middle; margin-right:4px; }
+  footer { color: var(--muted); font-size:.88rem; margin-top: 24px; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Пораки преку ѕвонење и пауза</h1>
+  <p class="lead">Испраќачот ѕвони и прекинува, а приемникот никогаш не одговара. Апликацијата мери
+    колку долго ѕвонело и колку траела паузата, и од тоа ја декодира пораката.
+    Ова демо ја користи истата логика како Android модулот.</p>
+
+  <section class="card">
+    <h2>1. Пушти „ѕвонење“</h2>
+    <button id="ring" aria-label="Држи за ѕвонење">Држи притиснато = ѕвони</button>
+    <div class="status"><span id="live">Подготвено</span><span id="countdown"></span></div>
+    <div class="row" style="margin-top:12px">
+      <label class="muted">Брзина:
+        <select id="speed">
+          <option value="10" selected>Брзо демо (×10)</option>
+          <option value="1">Реално време</option>
+        </select>
+      </label>
+      <button class="btn" data-play="sos">▶ Пушти SOS</button>
+      <button class="btn" data-play="arrived">▶ Пушти „Стигнав“</button>
+      <button class="btn" id="reset">Исчисти</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>2. Што гледа приемникот</h2>
+    <div id="timeline" aria-live="polite"></div>
+    <div class="legend">
+      <span><i class="sw" style="background:var(--dot)"></i>кратко = точка</span>
+      <span><i class="sw" style="background:var(--dash)"></i>долго = цртичка</span>
+      <span><i class="sw" style="background:var(--line)"></i>пауза / шум</span>
+      <span><i class="sw" style="background:var(--warn)"></i>пауза = нова група</span>
+    </div>
+    <p class="muted" style="margin:14px 0 2px">Шема</p>
+    <div class="pattern" id="pattern"></div>
+    <p class="muted" style="margin:10px 0 2px">Декодирано</p>
+    <div class="decoded" id="decoded"></div>
+  </section>
+
+  <section class="card">
+    <h2>Правила (реално време)</h2>
+    <table>
+      <tr><th>Мерење</th><th>Значење</th></tr>
+      <tr><td>ѕвонење &lt; 1 с</td><td>шум, се игнорира</td></tr>
+      <tr><td>ѕвонење 1–8 с</td><td><code>.</code> точка</td></tr>
+      <tr><td>ѕвонење ≥ 8 с</td><td><code>-</code> цртичка</td></tr>
+      <tr><td>пауза &lt; 20 с</td><td>следен симбол, иста група</td></tr>
+      <tr><td>пауза 20–45 с</td><td>нова група (буква или код)</td></tr>
+      <tr><td>пауза &gt; 45 с</td><td>крај на пораката</td></tr>
+    </table>
+    <p class="muted">Во брзото демо сите времиња се поделени со 10 (точка ≈ 0,4 с притисок, цртичка ≈ 1,2 с).</p>
+  </section>
+
+  <section class="card">
+    <h2>Кодна табела</h2>
+    <p class="muted" style="margin-top:0">Се проверува прво. Ако групата не е во табелата, се чита како Morse.
+      Повеќе групи се спојуваат со <code>|</code>.</p>
+    <table id="codebook"></table>
+    <div class="row" style="margin-top:10px">
+      <input type="text" id="newCode" placeholder="шема, на пр. .-." style="max-width:130px">
+      <input type="text" id="newMsg" placeholder="порака" style="max-width:260px">
+      <button class="btn" id="addCode">Додај</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Примени пораки</h2>
+    <ul id="history" class="muted"><li>Сè уште нема.</li></ul>
+  </section>
+
+  <footer>
+    Android модулот (Expo, Kotlin) е во <a href="https://github.com/Ljupcho1982/call-signal">репозиториумот</a>.
+    Работи само на Android, бара дозволи READ_PHONE_STATE и READ_CALL_LOG и се дистрибуира како APK.
+  </footer>
+</main>
+
+<script>
+// ---- Same rules as SignalDecoder.kt -------------------------------------
+const BASE = { dotDash: 8000, minRing: 1000, symbolGap: 20000, groupGap: 45000 };
+const MORSE = {".-":"A","-...":"B","-.-.":"C","-..":"D",".":"E","..-.":"F","--.":"G","....":"H","..":"I",".---":"J",
+  "-.-":"K",".-..":"L","--":"M","-.":"N","---":"O",".--.":"P","--.-":"Q",".-.":"R","...":"S","-":"T","..-":"U",
+  "...-":"V",".--":"W","-..-":"X","-.--":"Y","--..":"Z","-----":"0",".----":"1","..---":"2","...--":"3",
+  "....-":"4",".....":"5","-....":"6","--...":"7","---..":"8","----.":"9"};
+let codebook = { "..-": "Стигнав", "----": "ИТНО, јави се", "..|-": "Дојди по мене" };
+
+const $ = id => document.getElementById(id);
+let speed = 10;
+const cfg = () => Object.fromEntries(Object.entries(BASE).map(([k, v]) => [k, v / speed]));
+
+function classify(ms) { const c = cfg(); return ms < c.minRing ? null : ms < c.dotDash ? "." : "-"; }
+
+function decode(rings) {
+  const c = cfg(), groups = []; let prevEnd = null, used = 0;
+  for (const r of rings) {
+    const s = classify(r.end - r.start); if (!s) continue; used++;
+    const gap = prevEnd === null ? null : r.start - prevEnd;
+    if (gap === null || gap >= c.symbolGap || !groups.length) groups.push("");
+    groups[groups.length - 1] += s; prevEnd = r.end;
+  }
+  const whole = groups.join("|");
+  const text = codebook[whole] ?? groups.map(g => codebook[g] ?? MORSE[g] ?? "?").join(" ");
+  return { groups, text, used };
+}
+
+// ---- Live state ----------------------------------------------------------
+let rings = [], ringStart = null, endTimer = null, tick = null;
+
+function render() {
+  const c = cfg(), tl = $("timeline"); tl.innerHTML = "";
+  const scale = 140 / c.groupGap; // px per ms
+  rings.forEach((r, i) => {
+    if (i > 0) {
+      const gap = r.start - rings[i - 1].end, p = document.createElement("div");
+      p.className = "seg-pause" + (gap >= c.symbolGap ? " group" : "");
+      p.style.width = Math.max(6, Math.min(140, gap * scale)) + "px"; tl.appendChild(p);
+    }
+    const d = r.end - r.start, s = classify(d), el = document.createElement("div");
+    el.className = "seg-ring " + (s === "." ? "dot" : s === "-" ? "dash" : "noise");
+    el.style.width = Math.max(8, Math.min(160, d * scale * 2)) + "px";
+    el.title = (d * speed / 1000).toFixed(1) + " с (реално)";
+    tl.appendChild(el);
+  });
+  const res = decode(rings);
+  $("pattern").textContent = res.groups.join("  ");
+  $("decoded").textContent = rings.length ? res.text : "";
+}
+
+function startRing() {
+  if (ringStart !== null) return;
+  clearTimeout(endTimer); clearInterval(tick); $("countdown").textContent = "";
+  ringStart = performance.now(); $("ring").classList.add("active");
+  tick = setInterval(() => {
+    const d = performance.now() - ringStart, s = classify(d);
+    $("live").textContent = `Ѕвони… ${(d * speed / 1000).toFixed(1)} с → ${s === "." ? "точка" : s === "-" ? "цртичка" : "шум"}`;
+  }, 50);
+}
+
+function stopRing() {
+  if (ringStart === null) return;
+  const end = performance.now(); clearInterval(tick);
+  rings.push({ start: ringStart, end }); ringStart = null;
+  $("ring").classList.remove("active"); $("live").textContent = "Пауза…";
+  render(); armEnd();
+}
+
+function armEnd() {
+  const c = cfg(), last = rings[rings.length - 1].end;
+  clearInterval(tick);
+  tick = setInterval(() => {
+    const gap = performance.now() - last;
+    const label = gap < c.symbolGap ? "следен симбол" : "нова група";
+    $("live").textContent = `Пауза ${(gap * speed / 1000).toFixed(0)} с → ${label}`;
+    $("countdown").textContent = `крај за ${Math.max(0, (c.groupGap - gap) * speed / 1000).toFixed(0)} с`;
+  }, 100);
+  endTimer = setTimeout(finish, c.groupGap);
+}
+
+function finish() {
+  clearInterval(tick); $("countdown").textContent = "";
+  const res = decode(rings);
+  if (res.used) {
+    const h = $("history"); if (h.dataset.empty !== "0") { h.innerHTML = ""; h.dataset.empty = "0"; }
+    const li = document.createElement("li");
+    li.innerHTML = `<strong style="color:var(--ink)">${esc(res.text)}</strong> · <code>${esc(res.groups.join(" | "))}</code> · ${res.used} ѕвонења`;
+    h.prepend(li);
+    $("live").textContent = "Пораката е примена ✓";
+  } else $("live").textContent = "Подготвено";
+  rings = []; setTimeout(render, 1500);
+}
+
+function reset() { clearTimeout(endTimer); clearInterval(tick); rings = []; ringStart = null;
+  $("ring").classList.remove("active"); $("live").textContent = "Подготвено"; $("countdown").textContent = ""; render(); }
+
+const esc = s => s.replace(/[&<>"]/g, ch => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;" }[ch]));
+
+// pointer + keyboard (space)
+const btn = $("ring");
+btn.addEventListener("pointerdown", e => { e.preventDefault(); btn.setPointerCapture(e.pointerId); startRing(); });
+btn.addEventListener("pointerup", stopRing);
+btn.addEventListener("pointercancel", stopRing);
+btn.addEventListener("keydown", e => { if (e.code === "Space" && !e.repeat) { e.preventDefault(); startRing(); } });
+btn.addEventListener("keyup", e => { if (e.code === "Space") { e.preventDefault(); stopRing(); } });
+
+$("speed").addEventListener("change", e => { speed = +e.target.value; reset(); });
+$("reset").addEventListener("click", reset);
+
+// ---- Auto-play presets (real-time seconds: [ring, pauseAfter]) ------------
+const PRESETS = {
+  sos: [[4,6],[4,6],[4,30],[12,6],[12,6],[12,30],[4,6],[4,6],[4,0]],
+  arrived: [[4,6],[4,6],[12,0]],
+};
+let playing = false;
+async function play(name) {
+  if (playing) return; playing = true; reset();
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  for (const [ring, pause] of PRESETS[name]) {
+    startRing(); await wait(ring * 1000 / speed); stopRing(); await wait(pause * 1000 / speed);
+  }
+  playing = false;
+}
+document.querySelectorAll("[data-play]").forEach(b => b.addEventListener("click", () => play(b.dataset.play)));
+
+// ---- Codebook editor -------------------------------------------------------
+function renderCodebook() {
+  const t = $("codebook");
+  t.innerHTML = "<tr><th>Шема</th><th>Порака</th><th></th></tr>" + Object.entries(codebook).map(([k, v]) =>
+    `<tr><td><code>${esc(k)}</code></td><td>${esc(v)}</td><td><button class="btn" data-del="${esc(k)}" aria-label="Избриши">✕</button></td></tr>`).join("");
+  t.querySelectorAll("[data-del]").forEach(b => b.onclick = () => { delete codebook[b.dataset.del]; renderCodebook(); render(); });
+}
+$("addCode").onclick = () => {
+  const k = $("newCode").value.trim().replace(/[–—]/g, "-"), v = $("newMsg").value.trim();
+  if (!/^[.\-|]+$/.test(k) || !v) { $("newCode").focus(); return; }
+  codebook[k] = v; $("newCode").value = $("newMsg").value = ""; renderCodebook(); render();
+};
+renderCodebook(); render();
+</script>
+</body>
+</html>
