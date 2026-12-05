@@ -1,0 +1,63 @@
+name: Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Decoder + sender tests (Kotlin)
+        run: |
+          curl -sSL -o /tmp/k.zip https://github.com/JetBrains/kotlin/releases/download/v2.1.0/kotlin-compiler-2.1.0.zip
+          unzip -q /tmp/k.zip -d /tmp
+          SRC=modules/call-signal/android/src/main/java/expo/modules/callsignal
+          /tmp/kotlinc/bin/kotlinc $SRC/SignalDecoder.kt $SRC/SenderPlan.kt modules/call-signal/test/DecoderTest.kt \
+            -include-runtime -d /tmp/t.jar 2>&1 | grep -v '^warning' || true
+          java -cp /tmp/t.jar DecoderTestKt
+
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npx expo prebuild --platform android --no-install
+
+      - name: Build release APK
+        working-directory: app/android
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
+
+      - name: Collect APK
+        run: cp android/app/build/outputs/apk/release/app-release.apk call-signal.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: call-signal-apk
+          path: app/call-signal.apk
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v1.0.${{ github.run_number }}" call-signal.apk \
+            --title "Call Signal 1.0.${{ github.run_number }}" \
+            --notes "Android APK. Инсталирај на двата телефони (дозволи „Инсталирај непознати апликации“)." \
+            --latest

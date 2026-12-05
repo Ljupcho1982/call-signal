@@ -50,3 +50,48 @@ export const flushNow = (): string[] => Native.flushNow();
 export function addSignalListener(cb: (s: Signal) => void): EventSubscription {
   return Native.addListener('onSignal', cb);
 }
+
+// ---- sender -------------------------------------------------------------------
+
+export type SenderTiming = {
+  /** time from dialing to hang-up for '.' (default 7000) */
+  dotHoldMs?: number;
+  /** time from dialing to hang-up for '-' (default 17000) */
+  dashHoldMs?: number;
+  /** wait between symbols of one group (default 5000) */
+  symbolWaitMs?: number;
+  /** wait between groups (default 28000) */
+  groupWaitMs?: number;
+};
+
+export type SendProgress = {
+  /** 'calling' | 'waiting' | 'done' | 'stopped' | 'error: ...' */
+  status: string;
+  done: number;
+  total: number;
+  symbol: string | null;
+};
+
+export async function requestSenderPermissions(): Promise<boolean> {
+  if (Platform.OS !== 'android') return false;
+  const P = PermissionsAndroid.PERMISSIONS;
+  const res = await PermissionsAndroid.requestMultiple([
+    P.CALL_PHONE,
+    P.ANSWER_PHONE_CALLS,
+    P.POST_NOTIFICATIONS,
+  ]);
+  return res[P.CALL_PHONE] === 'granted' && res[P.ANSWER_PHONE_CALLS] === 'granted';
+}
+
+/** Plays a pattern like "..-|-" as timed calls. Runs in a foreground service. */
+export function send(number: string, pattern: string, timing?: SenderTiming): void {
+  Native.send(number, pattern, timing ?? null);
+}
+export const stopSending = (): void => Native.stopSending();
+export const isSending = (): boolean => Native.isSending();
+export const estimateMs = (pattern: string, timing?: SenderTiming): number =>
+  Native.estimateMs(pattern, timing ?? null);
+
+export function addSendProgressListener(cb: (p: SendProgress) => void): EventSubscription {
+  return Native.addListener('onSendProgress', cb);
+}

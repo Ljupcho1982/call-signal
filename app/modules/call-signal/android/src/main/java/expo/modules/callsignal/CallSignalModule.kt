@@ -2,6 +2,8 @@ package expo.modules.callsignal
 
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import android.content.Intent
+import androidx.core.content.ContextCompat
 import org.json.JSONArray
 
 class CallSignalModule : Module() {
@@ -10,7 +12,7 @@ class CallSignalModule : Module() {
 
     override fun definition() = ModuleDefinition {
         Name("CallSignal")
-        Events("onSignal")
+        Events("onSignal", "onSendProgress")
 
         OnCreate { instance = this@CallSignalModule }
         OnDestroy { if (instance === this@CallSignalModule) instance = null }
@@ -56,10 +58,48 @@ class CallSignalModule : Module() {
         Function("flushNow") {
             RingTracker(ctx).flush(CallStateReceiver.now()).map { it.text }
         }
+
+        // ---- sender ------------------------------------------------------------
+
+        /** Plays [pattern] ("..-|-") as timed calls to [number] in a foreground service. */
+        Function("send") { number: String, pattern: String, timing: Map<String, Double>? ->
+            val i = Intent(ctx, SenderService::class.java)
+                .putExtra(SenderService.EXTRA_NUMBER, number)
+                .putExtra(SenderService.EXTRA_PATTERN, pattern)
+            timing?.forEach { (k, v) -> i.putExtra(k, v.toLong()) }
+            ContextCompat.startForegroundService(ctx, i)
+        }
+
+        Function("stopSending") {
+            if (SenderService.running) {
+                ctx.startService(Intent(ctx, SenderService::class.java).setAction(SenderService.ACTION_STOP))
+            }
+        }
+
+        Function("isSending") { SenderService.running }
+
+        /** Total send time in ms for a pattern, using the given or default timing. */
+        Function("estimateMs") { pattern: String, timing: Map<String, Double>? ->
+            val d = SenderTiming()
+            val t = SenderTiming(
+                dotHoldMs = timing?.get("dotHoldMs")?.toLong() ?: d.dotHoldMs,
+                dashHoldMs = timing?.get("dashHoldMs")?.toLong() ?: d.dashHoldMs,
+                symbolWaitMs = timing?.get("symbolWaitMs")?.toLong() ?: d.symbolWaitMs,
+                groupWaitMs = timing?.get("groupWaitMs")?.toLong() ?: d.groupWaitMs,
+            )
+            SenderPlan.totalMs(SenderPlan.steps(pattern, t))
+        }
     }
 
     companion object {
         @Volatile private var instance: CallSignalModule? = null
+
+        fun emitSendProgress(status: String, done: Int, total: Int, symbol: String?) {
+            instance?.sendEvent(
+                "onSendProgress",
+                mapOf("status" to status, "done" to done, "total" to total, "symbol" to symbol)
+            )
+        }
 
         fun emit(sig: DecodedSignal) {
             instance?.sendEvent(

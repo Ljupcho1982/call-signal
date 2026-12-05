@@ -16,6 +16,7 @@ fun rings(vararg spec: Pair<Double, Double>, start: Long = 0, answeredIdx: Int =
 }
 
 fun main() {
+    senderTests()
     val dec = SignalDecoder(codebook = mapOf("..-" to "Стигнав", "---" to "ИТНО", "..|-" to "Дојди по мене"))
 
     // S O S in Morse: ... --- ... with 6s pauses inside letters, 30s between letters
@@ -49,4 +50,33 @@ fun main() {
     check("pending completes after gap", later.complete.size == 2 && later.pending.isEmpty())
 
     println("All tests passed")
+}
+
+/**
+ * Simulates the sender plan through the network (random 1–5 s setup delay,
+ * 1.5 s settle after hang-up) and checks the receiver decodes the same pattern.
+ */
+fun senderTests() {
+    check("parse", SenderPlan.parse("..-| - |x|") == listOf("..-", "-"))
+    val steps = SenderPlan.steps("..|-")
+    check("steps shape", steps.map { if (it is SendStep.Call) "C${it.symbol}" else "W" } ==
+        listOf("C.", "W", "C.", "W", "C-"))
+
+    val rnd = java.util.Random(42)
+    for (pattern in listOf("...|---|...", "..-", "..|-", "-.-.|.-")) {
+        repeat(50) {
+            var t = 0L
+            val rings = mutableListOf<RingEvent>()
+            for (s in SenderPlan.steps(pattern)) when (s) {
+                is SendStep.Call -> {
+                    val setup = 1_000L + rnd.nextInt(4_000)
+                    rings += RingEvent(t + setup, t + s.holdMs)
+                    t += s.holdMs + 1_500
+                }
+                is SendStep.Wait -> t += s.ms
+            }
+            val got = SignalDecoder().decode(rings).groups.joinToString("|")
+            check("roundtrip $pattern", got == pattern)
+        }
+    }
 }
