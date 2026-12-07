@@ -3,6 +3,10 @@ name: Android APK
 on:
   push:
     branches: [main]
+    # Docs-only pushes (Markdown, web demo) don't change the APK: skip build + release.
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
   workflow_dispatch:
 
 permissions:
